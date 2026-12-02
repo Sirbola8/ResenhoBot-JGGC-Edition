@@ -44,10 +44,8 @@ from config import EUROPEAN_LEAGUES, SOUTH_AMERICAN_LEAGUES
 # ============================================================
 # CONFIGURAÇÕES
 # ============================================================
-# Credenciais e parâmetros de ambiente usados para autenticar o bot e direcionar os alertas.
-DISCORD_TOKEN      = os.getenv("DISCORD_TOKEN", "")
-ALERT_CHANNEL_ID   = int(os.getenv("ALERT_CHANNEL_ID", "1489395180158062622"))
-FOOTBALL_API_KEY   = os.getenv("FOOTBALL_API_KEY", "")
+# Token usado para autenticar o bot no Discord.
+DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", "")
  
 
 # INTENTS E CLIENTE: habilita a leitura do conteúdo para reconhecer comandos iniciados por !.
@@ -1757,11 +1755,41 @@ class ClassificacaoLigaView(discord.ui.View):
     def total_paginas(self):
         return max(1, (len(self.linhas) + 9) // 10)
 
+    def _zona_da_posicao(self, posicao):
+        zonas = self.liga.get('zonas', ())
+        for zona in zonas:
+            ultimas = zona.get('ultimas')
+            if ultimas and posicao > len(self.linhas) - ultimas:
+                return zona
+        for zona in zonas:
+            inicio, fim = zona.get('posicoes', (0, -1))
+            if inicio <= posicao <= fim:
+                return zona
+        return None
+
+    def _marcador_zona(self, posicao):
+        zona = self._zona_da_posicao(posicao)
+        if zona is None:
+            return ' '
+        return f"\x1b[{zona['cor']}m▌\x1b[0m"
+
+    @staticmethod
+    def _rotulo_posicoes_zona(zona):
+        if zona.get('ultimas'):
+            return f"últimos {zona['ultimas']}"
+        inicio, fim = zona['posicoes']
+        if inicio == fim:
+            return f'{inicio}º'
+        return f'{inicio}º–{fim}º'
+
     def criar_embed(self):
         inicio = self.pagina * 10
         fim = min(inicio + 10, len(self.linhas))
         linhas_pagina = self.linhas[inicio:fim]
+        zonas = self.liga.get('zonas', ())
+        usa_indicadores = bool(zonas)
         tabela = [
+            f"{'  ' if usa_indicadores else ''}"
             f"{'POS':>3} {'TIME':<19} {'J':>2} {'V':>2} {'E':>2} {'D':>2} {'G':>5} {'SG':>4} {'PTS':>3}"
         ]
         for linha in linhas_pagina:
@@ -1769,16 +1797,33 @@ class ClassificacaoLigaView(discord.ui.View):
             saldo = str(linha['saldo'])
             if saldo.isdigit() and int(saldo) > 0:
                 saldo = f'+{saldo}'
-            tabela.append(
+            linha_formatada = (
                 f"{linha['posicao']:>3} {time:<19} "
                 f"{linha['jogos']:>2} {linha['vitorias']:>2} "
                 f"{linha['empates']:>2} {linha['derrotas']:>2} "
                 f"{linha['gols']:>5} {saldo:>4} {linha['pontos']:>3}"
             )
+            if usa_indicadores:
+                marcador = self._marcador_zona(linha['posicao'])
+                tabela.append(f'{marcador} {linha_formatada}')
+            else:
+                tabela.append(linha_formatada)
+
+        if usa_indicadores:
+            tabela.append('')
+            tabela.extend(
+                f"\x1b[{zona['cor']}m▌\x1b[0m {zona['nome']} · "
+                f"{self._rotulo_posicoes_zona(zona)}"
+                for zona in zonas
+            )
 
         embed = discord.Embed(
             title=f"🏆 {self.liga['nome']} · Classificação",
-            description='```text\n' + '\n'.join(tabela) + '\n```',
+            description=(
+                f"```{'ansi' if usa_indicadores else 'text'}\n"
+                + '\n'.join(tabela)
+                + '\n```'
+            ),
             color=discord.Color.gold(),
             url=self.liga['url'],
         )

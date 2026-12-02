@@ -16,9 +16,8 @@ BRAZILIAN_TEAMS = [
     "Internacional",
 ]
 
-# Apelidos da mesma lista brasileira, mantidos para módulos que ainda usam esses identificadores.
+# Alias usado pelas rotinas que filtram clubes sul-americanos.
 SOUTH_AMERICAN_TEAMS = BRAZILIAN_TEAMS
-RIVAL_TEAMS = BRAZILIAN_TEAMS
 
 # CLUBES EUROPEUS: lista de equipes elegíveis para filtros e alertas da Europa.
 EUROPEAN_TEAMS = [

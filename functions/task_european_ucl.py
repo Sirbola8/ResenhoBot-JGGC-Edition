@@ -1,8 +1,7 @@
 """Consulta, filtra e formata partidas de clubes europeus e da Champions League."""
 import json
 import os
-import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime
 import discord
 
 from config import EUROPEAN_LEAGUES, EUROPEAN_TEAMS
@@ -67,24 +66,6 @@ def obter_jogos_european_teams(arquivo_json=DATA_PATH, times_filtro=None):
     except json.JSONDecodeError:
         return []
 
-def obter_jogos_ucl_european_teams(arquivo_json=DATA_PATH):
-    """
-    Busca jogos da UEFA Champions League que envolvem times europeus.
-
-    Args:
-        arquivo_json: Caminho do arquivo JSON com os dados dos jogos
-
-    Returns:
-        Lista de dicionários com informações dos jogos da UCL com times europeus
-    """
-    jogos_ucl = obter_jogos_ucl(arquivo_json)
-    return [
-        jogo
-        for jogo in jogos_ucl
-        if str(jogo.get("liga", "")).casefold().strip() in EUROPEAN_LEAGUES
-        and jogo_tem_time_europeu(jogo, EUROPEAN_TEAMS)
-    ]
-
 # Encontra o próximo jogo válido sem selecionar partidas antigas ou encerradas.
 def obter_proximo_jogo_european_teams(arquivo_json=DATA_PATH, times_filtro=None):
     """
@@ -142,67 +123,6 @@ def obter_proximo_jogo_european_teams(arquivo_json=DATA_PATH, times_filtro=None)
         return None
     except json.JSONDecodeError:
         return None
-
-# FORMATAÇÃO: prepara data, hora e status no formato legível do Discord.
-def formatar_data_hora_jogo(jogo):
-    """
-    Formata a data e hora do jogo para exibição legível.
-
-    Args:
-        jogo: Dicionário com informações do jogo
-
-    Returns:
-        String formatada com data e hora ou apenas hora se data não disponível
-    """
-    data = jogo.get('data', '')
-    hora = jogo.get('hora', 'N/A')
-
-    if data and data != '':
-        try:
-            # Converte formato ISO (2026-05-02) para formato legível (02/05/2026)
-            data_obj = datetime.strptime(data, '%Y-%m-%d')
-            data_formatada = data_obj.strftime('%d/%m/%Y')
-            return f"{data_formatada} às {hora}"
-        except (ValueError, TypeError):
-            # Se falhar a conversão, retorna apenas a hora
-            return f"Data: {data} às {hora}"
-
-    return f"às {hora}"
-
-def formatar_mensagem_jogos(jogos, titulo):
-    """
-    Formata uma lista de jogos em uma mensagem Discord.
-
-    Args:
-        jogos: Lista de dicionários com informações dos jogos
-        titulo: Título da mensagem
-
-    Returns:
-        String formatada para enviar ao Discord
-    """
-    if not jogos:
-        return f"⚠️ {titulo} - Nenhum jogo no momento."
-
-    mensagem = f"**{titulo}**\n\n"
-
-    for j in jogos:
-        # Escolhe um símbolo para distinguir partidas encerradas, ao vivo e futuras.
-        if "ENCERRADO" in j.get('tipo_status', '') or "CANCELADO" in j.get('tipo_status', '') or "ADIADO" in j.get('tipo_status', ''):
-            emoji = "⬛"
-        elif "AO_VIVO" in j.get('tipo_status', ''):
-            emoji = "🟢"
-        else:  # Futuros
-            emoji = "🔵"
-
-        # Formata data e hora
-        data_hora = formatar_data_hora_jogo(j)
-
-        linha = f"{emoji} {j.get('mandante', '?')} {j.get('placar', 'x')} {j.get('visitante', '?')} - {data_hora}\n"
-        mensagem += linha
-
-    mensagem += f"\n📊 Total: {len(jogos)} jogo(s)"
-
-    return mensagem
 
 # ALERTAS: monta embeds por partida e controla notificações repetidas entre ciclos.
 async def enviar_alerta_jogos(bot, canal_id, jogos, titulo, embed_color=discord.Color.blue()):

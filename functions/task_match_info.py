@@ -7,6 +7,7 @@ import tempfile
 from datetime import datetime, timedelta, timezone
 
 import discord
+import pytz
 
 from functions.team_utils import normaliza_time, time_corresponde
 from tasks.obter_jogos_geral import obter_detalhes_partida_flashscore
@@ -20,6 +21,7 @@ _INTERVALO_RECONSULTA_INCOMPLETOS = timedelta(minutes=30)
 _INTERVALO_CACHE_MANDANTE_NAO_CADASTRADO = timedelta(hours=6)
 _INTERVALO_CACHE_FLASHSCORE = timedelta(hours=24)
 _CHAVE_ESTADIOS_FLASHSCORE_TEMPORARIOS = "_estadios_times_flashscore_temporarios"
+_FUSO_BRASIL = pytz.timezone("America/Sao_Paulo")
 
 
 def _ler_detalhes_persistidos():
@@ -140,6 +142,10 @@ def _detalhe_expirado(registro, jogo, agora, detalhes_persistidos):
     )
     if localizacao_incompleta:
         if _mandante_nao_cadastrado_com_time_filtrado(jogo, detalhes_persistidos):
+            data_jogo = str(jogo.get("data", "")).strip()
+            hoje_no_brasil = datetime.now(_FUSO_BRASIL).date().isoformat()
+            if data_jogo == hoje_no_brasil:
+                return agora - consultado_em >= _INTERVALO_RECONSULTA_INCOMPLETOS
             return agora - consultado_em >= _INTERVALO_CACHE_MANDANTE_NAO_CADASTRADO
         return agora - consultado_em >= _INTERVALO_RECONSULTA_INCOMPLETOS
 

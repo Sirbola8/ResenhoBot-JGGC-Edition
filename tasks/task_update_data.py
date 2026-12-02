@@ -34,6 +34,13 @@ def atualizar_arquivo():
                 jogo, EUROPEAN_TEAMS
             ):
                 jogos_europeus.append(jogo)
+            elif str(jogo.get("tipo_status", "")).upper() == "AO_VIVO":
+                # O feed ao vivo pode descobrir uma partida antes do resumo HTML
+                # e, nesse caso, ainda não temos o nome da competição.
+                if jogo_tem_time_filtrado(jogo, SOUTH_AMERICAN_TEAMS):
+                    jogos_brasileiros.append(jogo)
+                elif jogo_tem_time_filtrado(jogo, EUROPEAN_TEAMS):
+                    jogos_europeus.append(jogo)
 
         # Combina ambos: primeiro brasileiros, depois europeus
         jogos_combinados = jogos_brasileiros + jogos_europeus + jogos_selecao

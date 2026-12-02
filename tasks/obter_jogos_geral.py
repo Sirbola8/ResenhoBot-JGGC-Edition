@@ -199,15 +199,26 @@ def obter_jogos(times_filtro=None):
 
     # O resumo HTML pode ficar atrasado durante o jogo. O feed ao vivo entrega
     # o placar mais recente e é aplicado sobre os mesmos IDs antes de salvar.
-    placares_ao_vivo, erro_feed_ao_vivo = _buscar_placares_ao_vivo()
+    partidas_ao_vivo, erro_feed_ao_vivo = _buscar_placares_ao_vivo()
     placares_aplicados = 0
     if erro_feed_ao_vivo:
         print("[FLASHSCORE] Não foi possível consultar o feed de placares ao vivo; usando os resumos das ligas.")
     else:
-        for identificador, dados_ao_vivo in placares_ao_vivo.items():
+        for identificador, dados_ao_vivo in partidas_ao_vivo.items():
             evento = eventos_por_id.get(identificador)
-            if evento is None or evento.get("tipo_status") == "ENCERRADO":
-                continue
+            if evento is None:
+                # O feed de placares pode trazer apenas ID, gols e relógio. Só
+                # tentamos criar uma partida nova quando ele também inclui os
+                # metadados necessários; partidas já coletadas não dependem deles.
+                evento = _converter_evento_flashscore(
+                    dados_ao_vivo["campos"], "partida ao vivo"
+                )
+                # O feed ao vivo também pode conhecer uma partida que ainda não
+                # apareceu nos resumos HTML das ligas.
+                if evento is None or not jogo_tem_time_filtrado(evento, times_filtro):
+                    continue
+                eventos_por_id[identificador] = evento
+            # O feed ao vivo prevalece quando o resumo HTML está atrasado ou em cache.
             evento["placar"] = dados_ao_vivo["placar"]
             evento["tipo_status"] = "AO_VIVO"
             if dados_ao_vivo["tempo_partida"]:
@@ -292,7 +303,7 @@ def _buscar_placares_ao_vivo():
     if not feed.strip() or feed.strip() == "0":
         return {}, False
 
-    placares = {}
+    partidas = {}
     for registro in feed.split("~AA÷")[1:]:
         campos = _campos_feed(registro)
         identificador = campos.get("AA", "").strip()
@@ -300,16 +311,16 @@ def _buscar_placares_ao_vivo():
         gols_visitante = campos.get("AH", "").strip()
         if (
             not identificador
-            or campos.get("AB", "").strip() != "2"
             or not re.fullmatch(r"\d+", gols_mandante)
             or not re.fullmatch(r"\d+", gols_visitante)
         ):
             continue
-        placares[identificador] = {
+        partidas[identificador] = {
             "placar": f"{gols_mandante} x {gols_visitante}",
             "tempo_partida": campos.get("AC", "").strip(),
+            "campos": campos,
         }
-    return placares, False
+    return partidas, False
 
 # Separa os campos codificados de um registro do feed Flashscore.
 def _campos_feed(registro):
@@ -387,24 +398,35 @@ def obter_detalhes_partida_flashscore(identificador):
 
     def valores_info(rotulo):
         bloco = re.search(
-            r'<span\b[^>]*data-testid="wcl-overline-02"[^>]*>\s*'
+            r'<span\b[^>]*data-testid=["\']wcl-overline-02["\'][^>]*>\s*'
             + re.escape(rotulo)
-            + r'\s*</span>\s*</div>\s*<div\b[^>]*class="[^"]*wcl-infoValue[^"]*"[^>]*>(.*?)</div>',
+            + r'\s*</span>(.*?)(?=<span\b[^>]*data-testid=["\']wcl-overline-02["\']|$)',
             html_partida,
             re.IGNORECASE | re.DOTALL,
         )
         if not bloco:
             return []
 
-        valores = re.findall(
-            r'<span\b[^>]*data-testid="wcl-simple-text-01"[^>]*>(.*?)</span>',
+        container_valor = re.search(
+            r'<div\b[^>]*class="[^"]*wcl-infoValue[^"]*"[^>]*>(.*?)</div>',
             bloco.group(1),
             re.IGNORECASE | re.DOTALL,
         )
-        return [
+        conteudo = container_valor.group(1) if container_valor else bloco.group(1)
+        valores = re.findall(
+            r'<span\b[^>]*data-testid=["\']wcl-simple-text-01["\'][^>]*>(.*?)</span>',
+            conteudo,
+            re.IGNORECASE | re.DOTALL,
+        )
+        textos = [
             re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", " ", valor))).strip()
             for valor in valores
         ]
+        if textos:
+            return [texto for texto in textos if texto]
+
+        texto = re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", " ", conteudo))).strip()
+        return [texto] if texto else []
 
     valores_estadio = valores_info("Venue:") or valores_info("Stadium:")
     estadio = cidade = pais = ""
@@ -550,26 +572,6 @@ def _prioridade_status(jogo):
 def jogo_tem_time_filtrado(jogo_info, times_filtro):
     """Retorna se algum dos times da partida corresponde ao filtro configurado."""
     return any(time_corresponde(nome, time) for nome in (jogo_info.get("mandante", ""), jogo_info.get("visitante", "")) for time in times_filtro)
-
-# Classifica a partida pelo horário local e estima a duração quando o feed não informa status.
-def definir_status_por_horario(data_str, hora_str, placar_str="x"):
-    agora = datetime.now(FUSO_BRASIL)
-    try:
-        data_inicio = datetime.strptime(
-            f"{data_str} {hora_str}", "%Y-%m-%d %H:%M"
-        )
-        data_inicio = FUSO_BRASIL.localize(data_inicio)
-        data_fim = data_inicio + timedelta(hours=2, minutes=15)
-
-        if agora < data_inicio:
-            return "FUTURO", hora_str
-        if data_inicio <= agora <= data_fim:
-            minutos = int((agora - data_inicio).total_seconds() / 60)
-            return "AO_VIVO", f"{minutos}'"
-        return "ENCERRADO", "Encerrado"
-    except (TypeError, ValueError) as error:
-        print(f"Erro ao converter data: {error}")
-        return ("ENCERRADO", "Encerrado") if placar_str != "x" else ("FUTURO", hora_str)
 
 # Padroniza datas do feed em ISO, usado para ordenar e identificar jogos por dia.
 def converter_data_para_iso(data_str, placar_str="x"):

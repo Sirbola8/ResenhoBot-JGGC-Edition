@@ -113,6 +113,8 @@ As páginas e feeds do Flashscore são consultados em tempo de execução; a dis
 
 ## Colaboradores
 
-- [Jean Michel](https://github.com/Gl1tch42) — Lead Developer
-- [Jão Gabriel](https://github.com/Sirbola8) — Developer
-- [Kaio Msr](https://github.com/Kaio-Msr) — Developer
+| Foto | Colaborador | Função |
+| --- | --- | --- |
+| ![Foto de Jean Michel](https://github.com/Gl1tch42.png?size=80) | [Jean Michel](https://github.com/Gl1tch42) | Lead Developer |
+| ![Foto de Jão Gabriel](https://github.com/Sirbola8.png?size=80) | [Jão Gabriel](https://github.com/Sirbola8) | Developer |
+| ![Foto de Kaio Msr](https://github.com/Kaio-Msr.png?size=80) | [Kaio Msr](https://github.com/Kaio-Msr) | Developer |
