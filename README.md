@@ -12,7 +12,7 @@ Bot de futebol para Discord, escrito em Python. Ele consulta partidas e classifi
 - Comando `!tabela` com HUD paginado para Brasileirão Série A, Premier League, LaLiga, Serie A italiana, Bundesliga e Ligue 1. Mostra dez posições por página e as setas avançam até o fim da tabela.
 - Dados de configuração e histórico de alertas salvos por servidor, evitando que o bot dependa de configurações em memória após reiniciar.
 
-O monitoramento de partidas roda a cada 70 segundos. Os lembretes de agenda são verificados a cada 15 segundos.
+O monitoramento do placar ao vivo roda a cada 15 segundos. A atualização completa da agenda ocorre em segundo plano a cada 5 minutos, e os lembretes são verificados a cada 15 segundos.
 
 ## Requisitos
 

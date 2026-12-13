@@ -17,9 +17,10 @@ _ARQUIVO_DETALHES = os.path.join(
     os.path.dirname(os.path.dirname(__file__)), "data", "detalhes_partidas.json"
 )
 _INTERVALO_ATUALIZACAO = timedelta(hours=12)
-_INTERVALO_RECONSULTA_INCOMPLETOS = timedelta(minutes=30)
-_INTERVALO_CACHE_MANDANTE_NAO_CADASTRADO = timedelta(hours=6)
+_INTERVALO_RECONSULTA_INCOMPLETOS = timedelta(minutes=15)
+_INTERVALO_CACHE_MANDANTE_NAO_CADASTRADO = timedelta(hours=1)
 _INTERVALO_CACHE_FLASHSCORE = timedelta(hours=24)
+_INTERVALO_RETENCAO_DETALHES_PARTIDA = timedelta(hours=38)
 _CHAVE_ESTADIOS_FLASHSCORE_TEMPORARIOS = "_estadios_times_flashscore_temporarios"
 _FUSO_BRASIL = pytz.timezone("America/Sao_Paulo")
 
@@ -50,51 +51,65 @@ def _gravar_detalhes_persistidos(dados):
 
 
 def limpar_cache_consultas():
-    """Remove detalhes de partidas em cache, preservando os estÃ¡dios cadastrados."""
-    detalhes_persistidos = _ler_detalhes_persistidos()
+    """Prunes stale entries but preserves recent per-match details on startup."""
+    detalhes = _ler_detalhes_persistidos()
+    agora = datetime.now(timezone.utc)
+    preservados = {}
     chaves_permanentes = {
         "_estadios_times_europeus",
         "_estadios_times_sulamericanos",
     }
-    dados_permanentes = {
-        chave: valor
-        for chave, valor in detalhes_persistidos.items()
-        if chave in chaves_permanentes
-    }
-    secao_flashscore = detalhes_persistidos.get(
-        _CHAVE_ESTADIOS_FLASHSCORE_TEMPORARIOS,
-        {},
-    )
-    times_flashscore = (
-        secao_flashscore.get("times", {})
-        if isinstance(secao_flashscore, dict)
-        else {}
-    )
-    times_flashscore_validos = {}
-    agora = datetime.now(timezone.utc)
-    if isinstance(times_flashscore, dict):
-        for chave_time, registro_time in times_flashscore.items():
-            if not isinstance(registro_time, dict):
-                continue
-            try:
-                consultado_em = datetime.fromisoformat(registro_time["consultado_em"])
-                if consultado_em.tzinfo is None:
-                    consultado_em = consultado_em.replace(tzinfo=timezone.utc)
-            except (KeyError, TypeError, ValueError):
-                continue
-            tem_localizacao = any(
-                str(registro_time.get(campo, "")).strip()
-                for campo in ("estadio", "cidade", "pais")
-            )
-            if tem_localizacao and agora - consultado_em < _INTERVALO_CACHE_FLASHSCORE:
-                times_flashscore_validos[chave_time] = registro_time
-    if times_flashscore_validos:
-        dados_permanentes[_CHAVE_ESTADIOS_FLASHSCORE_TEMPORARIOS] = {
-            "times": times_flashscore_validos,
-        }
 
-    removidos = len(detalhes_persistidos) - len(dados_permanentes)
-    _gravar_detalhes_persistidos(dados_permanentes)
+    for chave, registro in detalhes.items():
+        if chave in chaves_permanentes and isinstance(registro, dict):
+            preservados[chave] = registro
+            continue
+
+        if chave == _CHAVE_ESTADIOS_FLASHSCORE_TEMPORARIOS:
+            times = registro.get("times", {}) if isinstance(registro, dict) else {}
+            times_validos = {}
+            if isinstance(times, dict):
+                for chave_time, dados_time in times.items():
+                    if not isinstance(dados_time, dict):
+                        continue
+                    tem_localizacao = any(
+                        str(dados_time.get(campo, "")).strip()
+                        for campo in ("estadio", "cidade", "pais")
+                    )
+                    try:
+                        consultado = datetime.fromisoformat(dados_time["consultado_em"])
+                        if consultado.tzinfo is None:
+                            consultado = consultado.replace(tzinfo=timezone.utc)
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    if tem_localizacao and agora - consultado < _INTERVALO_CACHE_FLASHSCORE:
+                        times_validos[chave_time] = dados_time
+            if times_validos:
+                preservados[chave] = {"times": times_validos}
+            continue
+
+        if not isinstance(registro, dict):
+            continue
+        tem_detalhes = any(
+            str(registro.get(campo, "")).strip()
+            for campo in ("estadio", "cidade", "pais", "arbitro")
+        )
+        if not tem_detalhes:
+            continue
+        try:
+            consultado = datetime.fromisoformat(registro["consultado_em"])
+            if consultado.tzinfo is None:
+                consultado = consultado.replace(tzinfo=timezone.utc)
+        except (KeyError, TypeError, ValueError):
+            # Keep older records; the regular lookup will treat them as expired.
+            preservados[chave] = registro
+            continue
+        if agora - consultado < _INTERVALO_RETENCAO_DETALHES_PARTIDA:
+            preservados[chave] = registro
+
+    removidos = max(0, len(detalhes) - len(preservados))
+    if preservados != detalhes:
+        _gravar_detalhes_persistidos(preservados)
     return removidos
 
 

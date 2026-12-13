@@ -2,12 +2,39 @@
 
 import json
 import os
-from tasks.obter_jogos_geral import obter_jogos, jogo_tem_time_filtrado
+import threading
+from tasks.obter_jogos_geral import (
+    atualizar_jogos_ao_vivo,
+    obter_jogos,
+    jogo_tem_time_filtrado,
+)
 
 from config import (
     BRAZIL_NATIONAL_TEAM, EUROPEAN_LEAGUES, EUROPEAN_TEAMS,
     SOUTH_AMERICAN_LEAGUES, SOUTH_AMERICAN_TEAMS,
 )
+
+_LOCK_ARQUIVO_JOGOS = threading.RLock()
+
+
+def _gravar_jogos(json_path, jogos):
+    diretorio = os.path.dirname(json_path)
+    os.makedirs(diretorio, exist_ok=True)
+    caminho_temporario = f"{json_path}.tmp"
+    with _LOCK_ARQUIVO_JOGOS:
+        with open(caminho_temporario, "w", encoding="utf-8") as arquivo:
+            json.dump(jogos, arquivo, ensure_ascii=False, indent=4)
+        os.replace(caminho_temporario, json_path)
+
+
+def atualizar_placares_ao_vivo(jogos_existentes):
+    """Refreshes and persists live scores independently of league-page scraping."""
+    jogos_existentes = jogos_existentes if isinstance(jogos_existentes, list) else []
+    jogos_atualizados = atualizar_jogos_ao_vivo(jogos_existentes)
+    if jogos_atualizados != jogos_existentes:
+        json_path = os.path.join(os.path.dirname(__file__), "..", "data", "dados_jogos.json")
+        _gravar_jogos(json_path, jogos_atualizados)
+    return jogos_atualizados
 
 # Atualiza a coleta completa para alimentar comandos e alertas automáticos.
 def atualizar_arquivo():
@@ -15,6 +42,7 @@ def atualizar_arquivo():
     try:
         # Obtém todos os jogos (brasileiros + europeus)
         todos_jogos = obter_jogos()
+        todos_jogos = atualizar_jogos_ao_vivo(todos_jogos)
         
         # Mantém somente jogos dos clubes configurados na região correspondente.
         jogos_brasileiros = []
@@ -53,8 +81,7 @@ def atualizar_arquivo():
         os.makedirs(data_dir, exist_ok=True)
 
         # Salva também uma lista vazia quando não há jogos, para não manter dados antigos.
-        with open(json_path, 'w', encoding='utf-8') as f:
-            json.dump(jogos_combinados, f, ensure_ascii=False, indent=4)
+        _gravar_jogos(json_path, jogos_combinados)
 
         # Log detalhado
         print("✅ Arquivo atualizado com sucesso!")

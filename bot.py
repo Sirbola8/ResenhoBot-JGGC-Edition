@@ -16,7 +16,7 @@ from config import (
     EUROPEAN_TEAMS,
     TEAM_ALIASES,
 )
-from tasks.task_update_data import atualizar_arquivo
+from tasks.task_update_data import atualizar_arquivo, atualizar_placares_ao_vivo
 from tasks.obter_jogos_geral import (
     jogo_tem_time_filtrado,
     obter_classificacao_fase_grupos,
@@ -38,7 +38,7 @@ from functions.league_standings import (
 import json
 import asyncio
 import datetime
-import pytz
+from zoneinfo import ZoneInfo
 from config import EUROPEAN_LEAGUES, SOUTH_AMERICAN_LEAGUES
 
 # ============================================================
@@ -57,8 +57,14 @@ DATA_PATH = os.path.join(os.path.dirname(__file__), 'data', 'dados_jogos.json')
 GUILD_SETTINGS_PATH = os.path.join(
     os.path.dirname(__file__), 'data', 'monitoramento_servidores.json'
 )
-FUSO_BRASIL = pytz.timezone('America/Sao_Paulo')
+FUSO_BRASIL = ZoneInfo('America/Sao_Paulo')
 _aviso_selecao_verificado_nesta_execucao = False
+_INTERVALO_ATUALIZACAO_COMPLETA = 5 * 60
+_INTERVALO_ATUALIZACAO_DETALHES = 60
+_ultima_atualizacao_completa = 0.0
+_ultima_atualizacao_detalhes = 0.0
+_tarefa_atualizacao_completa = None
+_tarefa_atualizacao_detalhes = None
 AVISO_SELECAO_BRASILEIRA = (
     'data fifa ta chegando cambada de chupa engole, preparem-se pra sofrer '
     'com a seleção bostileira mais uma vez kkkkk:shit::flag_br:'
@@ -1233,6 +1239,7 @@ FLASHSCORE_LEAGUE_URLS = {
     'franca': 'https://www.flashscore.com/football/france/ligue-1/#/CQF28KxR/standings/overall/',
     'alemanha': 'https://www.flashscore.com/football/germany/bundesliga/#/jg0MwVuC/standings/overall/',
     'espanha': 'https://www.flashscore.com/football/spain/laliga/#/dWdJXP6U/standings/overall/',
+    'portugal': 'https://www.flashscore.com/football/portugal/liga-portugal/',
     'champions league': 'https://www.flashscore.com/football/europe/champions-league/#/vT1iNRGq/standings/overall/',
     'europa league': 'https://www.flashscore.com/football/europe/europa-league/#/OjQOTQKa/standings/overall/',
     'conference league': 'https://www.flashscore.com/football/europe/conference-league/#/8WHkz50k/standings/overall/',
@@ -1634,23 +1641,38 @@ async def enviar_tabela_do_dia(
 
 # EVENTOS DO DISCORD: inicializa os processos que dependem da conexão do cliente.
 # Registra o evento chamado pelo Discord quando a sessão fica pronta.
+
+async def _atualizar_jogos_completos_background():
+    try:
+        await asyncio.get_running_loop().run_in_executor(None, atualizar_arquivo)
+    except Exception as error:
+        print(f"[LOOP] Falha na atualização completa dos jogos: {error}")
+
+
+async def _atualizar_detalhes_background(jogos):
+    try:
+        await obter_detalhes_dos_jogos(jogos)
+        print(f"[PARTIDA] Detalhes verificados para {len(jogos)} jogo(s) ativo(s).")
+    except Exception as error:
+        print(f"[PARTIDA] Falha ao atualizar detalhes dos jogos: {error}")
+
+
 @bot.event
 async def on_ready():
     try:
         removidos = limpar_cache_consultas()
-        print(f"[PARTIDA] Cache de consultas limpo ({removidos} registro(s)); cadastros de estadios preservados.")
+        print(
+            f"[PARTIDA] Cache antigo limpo ({removidos} registro(s)); "
+            "detalhes recentes e estádios cadastrados preservados."
+        )
     except OSError as error:
-        print(f"[PARTIDA] Não foi possível limpar o cache de consultas: {error}")
+        print(f"[PARTIDA] Não foi possível revisar o cache de detalhes: {error}")
 
-    if monitoring_loop.is_running():
-        monitoring_loop.restart()
-    else:
+    if not monitoring_loop.is_running():
         monitoring_loop.start()
-    if scheduled_notifications_loop.is_running():
-        scheduled_notifications_loop.restart()
-    else:
+    if not scheduled_notifications_loop.is_running():
         scheduled_notifications_loop.start()
-    print(f'Sucesso! Bot conectado como: {bot.user.name}')
+    print(f"Sucesso! Bot conectado como: {bot.user.name}")
 
 
 @bot.event
@@ -2071,28 +2093,39 @@ async def scheduled_notifications_loop():
         print(f'[AGENDA] Falha ao verificar avisos de partidas futuras: {error}')
 
 
-# A cada CHECK_INTERVAL (70 s), atualiza o feed e avisa apenas novos inícios,
+# A cada CHECK_INTERVAL (15 s), atualiza o feed e avisa apenas novos inícios,
 # gols e marcos de período das partidas dos times filtrados em cada servidor.
 @tasks.loop(seconds=CHECK_INTERVAL)
 async def monitoring_loop():
     global _aviso_selecao_verificado_nesta_execucao
+    global _ultima_atualizacao_completa, _ultima_atualizacao_detalhes
+    global _tarefa_atualizacao_completa, _tarefa_atualizacao_detalhes
     loop = asyncio.get_running_loop()
     jogos = []
-    try:
-        await loop.run_in_executor(None, atualizar_arquivo)
-    except Exception as error:
-        print(f"[LOOP] Falha ao atualizar os jogos: {error}")
 
     try:
         with open(DATA_PATH, 'r', encoding='utf-8') as arquivo:
             jogos = json.load(arquivo)
         if not isinstance(jogos, list):
             jogos = []
+        jogos = await loop.run_in_executor(
+            None, atualizar_placares_ao_vivo, jogos
+        )
         await _monitorar_partidas_ao_vivo(jogos)
     except (OSError, json.JSONDecodeError) as error:
         print(f"[AO VIVO] Não foi possível carregar os jogos monitorados: {error}")
     except Exception as error:
         print(f"[AO VIVO] Falha ao verificar os marcos das partidas: {error}")
+
+    agora_loop = loop.time()
+    if (
+        (_tarefa_atualizacao_completa is None or _tarefa_atualizacao_completa.done())
+        and agora_loop - _ultima_atualizacao_completa >= _INTERVALO_ATUALIZACAO_COMPLETA
+    ):
+        _ultima_atualizacao_completa = agora_loop
+        _tarefa_atualizacao_completa = asyncio.create_task(
+            _atualizar_jogos_completos_background()
+        )
 
     try:
         jogos_ativos = [
@@ -2100,8 +2133,16 @@ async def monitoring_loop():
             if isinstance(jogo, dict)
             and str(jogo.get('tipo_status', '')).upper() != 'ENCERRADO'
         ]
-        await obter_detalhes_dos_jogos(jogos_ativos)
-        print(f"[PARTIDA] Detalhes atualizados/verificados para {len(jogos_ativos)} jogo(s) ativo(s).")
+        agora_detalhes = loop.time()
+        if (
+            jogos_ativos
+            and (_tarefa_atualizacao_detalhes is None or _tarefa_atualizacao_detalhes.done())
+            and agora_detalhes - _ultima_atualizacao_detalhes >= _INTERVALO_ATUALIZACAO_DETALHES
+        ):
+            _ultima_atualizacao_detalhes = agora_detalhes
+            _tarefa_atualizacao_detalhes = asyncio.create_task(
+                _atualizar_detalhes_background(jogos_ativos)
+            )
     except (OSError, json.JSONDecodeError) as error:
         print(f"[PARTIDA] NÃ£o foi possÃ­vel carregar os jogos para atualizar detalhes: {error}")
     except Exception as error:

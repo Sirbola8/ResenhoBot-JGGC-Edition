@@ -125,6 +125,7 @@ EUROPEAN_LEAGUES = {
     "italia",
     "alemanha",
     "portugal",
+    "europe",
     "europa",
     "champions league",
     "europa league",
@@ -132,4 +133,4 @@ EUROPEAN_LEAGUES = {
 }
 
 # Intervalo, em segundos, entre as execuções do monitor automático.
-CHECK_INTERVAL = 70
+CHECK_INTERVAL = 15

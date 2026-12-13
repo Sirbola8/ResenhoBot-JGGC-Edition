@@ -2,6 +2,8 @@
 
 import html as html_lib
 import re
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from urllib.error import HTTPError, URLError
 from urllib.parse import urldefrag
@@ -18,6 +20,7 @@ from functions.team_utils import time_corresponde
 # COMPETIÇÕES E FEEDS: URLs de origem e padrão que localiza os dados embutidos nas páginas.
 FLASHSCORE_COMPETITIONS = (
     ("https://www.flashscore.com/football/brazil/serie-a/#/hdLUdQGi/standings/overall/", "brasileirao serie a"),
+    ("https://www.flashscore.com/football/portugal/liga-portugal/", "portugal"),
     ("https://www.flashscore.com/football/italy/serie-a/#/CfujcOgK/standings/overall/", "italia"),
     ("https://www.flashscore.com/football/england/premier-league/#/CfoA8Dmm/standings/overall/", "inglaterra"),
     ("https://www.flashscore.com/football/france/ligue-1/#/CQF28KxR/standings/overall/", "franca"),
@@ -49,6 +52,88 @@ FLASHSCORE_INITIAL_FEEDS = re.compile(
 FUSO_BRASIL = pytz.timezone("America/Sao_Paulo")
 _CACHE_ESTADIO_TIMES = {}
 _CACHE_ESTADIO_TIMES_TTL = timedelta(hours=12)
+_CACHE_EVENTOS_TIMES = {}
+_CACHE_EVENTOS_TIMES_TTL = timedelta(minutes=5)
+
+
+def _texto_html(texto):
+    texto = html_lib.unescape(re.sub(r"<[^>]*>", " ", str(texto or "")))
+    return re.sub(r"\s+", " ", texto).strip()
+
+
+def _normalizar_rotulo_info(texto):
+    texto = unicodedata.normalize("NFKD", _texto_html(texto).casefold())
+    texto = "".join(char for char in texto if not unicodedata.combining(char))
+    return " ".join(re.findall(r"[a-z0-9]+", texto))
+
+
+def _chave_rotulo_info(texto):
+    rotulo = _normalizar_rotulo_info(texto)
+    if rotulo in {"venue", "stadium", "estadio", "local", "local do jogo", "lugar"}:
+        return "venue"
+    if rotulo in {"referee", "referee 1", "arbitro", "arbitragem"}:
+        return "referee"
+    if rotulo in {"city", "cidade", "municipality", "municipio"}:
+        return "city"
+    if rotulo in {"country", "pais"}:
+        return "country"
+    return ""
+
+
+def _extrair_info_flashscore(html):
+    """Reads labeled match/team details across Flashscore markup variations."""
+    html = str(html or "")
+    marcadores = []
+    tags = re.compile(
+        r"<(?P<tag>[a-z][\w:-]*)\b(?P<attrs>[^>]*)>(?P<texto>.*?)</(?P=tag)\s*>",
+        re.IGNORECASE | re.DOTALL,
+    )
+    seletor_rotulo = re.compile(
+        r"(?:data-testid|class)\s*=\s*[\"'][^\"']*"
+        r"(?:overline|infoLabel|info-label|heading__info--key)[^\"']*[\"']",
+        re.IGNORECASE,
+    )
+    for marcador in tags.finditer(html):
+        if not seletor_rotulo.search(marcador.group("attrs")):
+            continue
+        chave = _chave_rotulo_info(marcador.group("texto"))
+        if chave:
+            marcadores.append((marcador.start(), marcador.end(), chave))
+
+    resultado = {}
+    for indice, (_, fim_rotulo, chave) in enumerate(marcadores):
+        fim_bloco = marcadores[indice + 1][0] if indice + 1 < len(marcadores) else len(html)
+        bloco = html[fim_rotulo:fim_bloco]
+        valor_container = re.search(
+            r"(?:class|data-testid)\s*=\s*[\"'][^\"']*"
+            r"(?:wcl-infoValue|infoValue|heading__info--value)[^\"']*[\"']",
+            bloco,
+            re.IGNORECASE,
+        )
+        if valor_container:
+            inicio_tag = bloco.find(">", valor_container.end())
+            if inicio_tag >= 0:
+                bloco = bloco[inicio_tag + 1:]
+
+        valores = [
+            _texto_html(valor)
+            for valor in re.findall(
+                r"<span\b[^>]*data-testid\s*=\s*[\"'][^\"']*wcl-simple-text[^\"']*[\"'][^>]*>(.*?)</span\s*>",
+                bloco,
+                re.IGNORECASE | re.DOTALL,
+            )
+        ]
+        if not valores:
+            valores = [_texto_html(bloco)]
+        valores = [
+            valor for valor in valores
+            if valor and _normalizar_rotulo_info(valor) not in {
+                "tbd", "to be announced", "to be decided", "a definir", "nao definido"
+            }
+        ]
+        if valores:
+            resultado.setdefault(chave, []).extend(valores)
+    return resultado
 
 
 def obter_classificacao_fase_grupos(torneio):
@@ -151,34 +236,24 @@ def obter_jogos(times_filtro=None):
     eventos_por_id = {}
     falhas = 0
     descartados_por_filtro = 0
-    for url, nome_liga in FLASHSCORE_COMPETITIONS:
-        eventos, erro = _buscar_eventos(url, nome_liga)
-        if erro:
-            falhas += 1
-            continue
-
-        for evento in eventos:
-            identificador = evento.get("id") or (
-                evento.get("data"), evento.get("hora"),
-                evento.get("mandante"), evento.get("visitante"), nome_liga,
-            )
-            anterior = eventos_por_id.get(identificador)
-            if anterior and _prioridade_status(anterior) > _prioridade_status(evento):
-                continue
-            if not jogo_tem_time_filtrado(evento, times_filtro):
-                descartados_por_filtro += 1
-                continue
-            eventos_por_id[identificador] = evento
-
     # Perfis por equipe cobrem clubes sem uma competição dedicada na coleta geral.
     perfis = [
-        (nome, EUROPEAN_TEAM_URLS[nome])
-        for nome in ("Porto", "Benfica", "Sporting CP")
-        if nome in EUROPEAN_TEAM_URLS
+        (nome, url)
+        for nome, url in EUROPEAN_TEAM_URLS.items()
+        if any(time_corresponde(nome, time) for time in times_filtro)
     ]
     perfis.append((BRAZIL_NATIONAL_TEAM, BRAZIL_NATIONAL_TEAM_URL))
-    for nome_time, url in perfis:
-        eventos, erro = _buscar_eventos(url, nome_time)
+    with ThreadPoolExecutor(max_workers=5) as executor:
+        futuros_perfis = [
+            (perfil, executor.submit(_buscar_eventos_perfil, *perfil))
+            for perfil in perfis
+        ]
+        # Profile requests begin first; read live scores while those pages load.
+        partidas_ao_vivo, erro_feed_ao_vivo = _buscar_placares_ao_vivo()
+        resultados_perfis = [
+            (perfil, futuro.result()) for perfil, futuro in futuros_perfis
+        ]
+    for (nome_time, _), (eventos, erro) in resultados_perfis:
         if erro:
             continue
         for evento in eventos:
@@ -187,19 +262,20 @@ def obter_jogos(times_filtro=None):
                 evento.get("mandante"), evento.get("visitante"), evento.get("liga"),
             )
             anterior = eventos_por_id.get(identificador)
-            if anterior and _prioridade_status(anterior) > _prioridade_status(evento):
+            if anterior and _prioridade_status(anterior) >= _prioridade_status(evento):
                 continue
             # O contexto do perfil nacional é próprio para permitir alertas independentes.
             if nome_time == BRAZIL_NATIONAL_TEAM:
                 evento["liga"] = "selecao brasileira"
-            else:
+            elif nome_time in {"Porto", "Benfica", "Sporting CP"}:
                 evento["liga"] = "portugal"
+            else:
+                evento["liga"] = "europe"
             if jogo_tem_time_filtrado(evento, [nome_time]):
                 eventos_por_id[identificador] = evento
 
     # O resumo HTML pode ficar atrasado durante o jogo. O feed ao vivo entrega
     # o placar mais recente e é aplicado sobre os mesmos IDs antes de salvar.
-    partidas_ao_vivo, erro_feed_ao_vivo = _buscar_placares_ao_vivo()
     placares_aplicados = 0
     if erro_feed_ao_vivo:
         print("[FLASHSCORE] Não foi possível consultar o feed de placares ao vivo; usando os resumos das ligas.")
@@ -225,7 +301,30 @@ def obter_jogos(times_filtro=None):
                 evento["tempo_partida"] = dados_ao_vivo["tempo_partida"]
             placares_aplicados += 1
 
-    if falhas == len(FLASHSCORE_COMPETITIONS):
+    for url, nome_liga in FLASHSCORE_COMPETITIONS:
+        eventos, erro = _buscar_eventos(url, nome_liga)
+        if erro:
+            falhas += 1
+            continue
+
+        for evento in eventos:
+            identificador = evento.get("id") or (
+                evento.get("data"), evento.get("hora"),
+                evento.get("mandante"), evento.get("visitante"), nome_liga,
+            )
+            anterior = eventos_por_id.get(identificador)
+            if anterior and _prioridade_status(anterior) > _prioridade_status(evento):
+                continue
+            if not jogo_tem_time_filtrado(evento, times_filtro):
+                descartados_por_filtro += 1
+                continue
+            eventos_por_id[identificador] = evento
+
+    placares_aplicados = _aplicar_placares_ao_vivo(
+        eventos_por_id, partidas_ao_vivo, times_filtro
+    )
+
+    if falhas == len(FLASHSCORE_COMPETITIONS) and not eventos_por_id:
         raise RuntimeError("Could not read match feeds from any Flashscore competition.")
 
     lista_resultados = list(eventos_por_id.values())
@@ -276,6 +375,19 @@ def _buscar_eventos(url, contexto):
     return eventos, False
 
 
+def _buscar_eventos_perfil(url, contexto):
+    """Uses a short cache for team schedules to avoid repeating profile requests."""
+    agora = datetime.now()
+    cache = _CACHE_EVENTOS_TIMES.get(url)
+    if cache and agora - cache[0] < _CACHE_EVENTOS_TIMES_TTL:
+        return [dict(evento) for evento in cache[1]], False
+
+    eventos, erro = _buscar_eventos(url, contexto)
+    if not erro:
+        _CACHE_EVENTOS_TIMES[url] = (agora, [dict(evento) for evento in eventos])
+    return eventos, erro
+
+
 def _buscar_placares_ao_vivo():
     """Lê o feed de partidas em andamento para não depender do HTML em cache."""
     request = Request(
@@ -323,6 +435,49 @@ def _buscar_placares_ao_vivo():
     return partidas, False
 
 # Separa os campos codificados de um registro do feed Flashscore.
+def _aplicar_placares_ao_vivo(eventos_por_id, partidas_ao_vivo, times_filtro):
+    """Applies the latest live score over potentially stale league/profile data."""
+    aplicados = 0
+    for identificador, dados_ao_vivo in (partidas_ao_vivo or {}).items():
+        identificador = str(identificador).strip()
+        evento = eventos_por_id.get(identificador)
+        if evento is None:
+            evento = _converter_evento_flashscore(
+                dados_ao_vivo.get("campos", {}), "partida ao vivo"
+            )
+            if evento is None or not jogo_tem_time_filtrado(evento, times_filtro):
+                continue
+            eventos_por_id[identificador] = evento
+        elif not jogo_tem_time_filtrado(evento, times_filtro):
+            continue
+
+        evento["placar"] = dados_ao_vivo["placar"]
+        evento["tipo_status"] = "AO_VIVO"
+        if dados_ao_vivo.get("tempo_partida"):
+            evento["tempo_partida"] = dados_ao_vivo["tempo_partida"]
+        aplicados += 1
+    return aplicados
+
+
+def atualizar_jogos_ao_vivo(jogos_existentes, times_filtro=None):
+    """Refreshes only live scores, reusing match metadata from the current snapshot."""
+    if times_filtro is None:
+        times_filtro = list(dict.fromkeys(SOUTH_AMERICAN_TEAMS + EUROPEAN_TEAMS))
+
+    eventos_por_id = {
+        str(jogo.get("id")).strip(): dict(jogo)
+        for jogo in (jogos_existentes or [])
+        if isinstance(jogo, dict) and jogo.get("id")
+    }
+    partidas_ao_vivo, erro = _buscar_placares_ao_vivo()
+    if not erro:
+        _aplicar_placares_ao_vivo(eventos_por_id, partidas_ao_vivo, times_filtro)
+    return sorted(
+        eventos_por_id.values(),
+        key=lambda jogo: (jogo.get("data", ""), jogo.get("hora", "")),
+    )
+
+
 def _campos_feed(registro):
     partes = registro.split("¬")
     campos = {"AA": partes[0].strip()}
@@ -396,7 +551,7 @@ def obter_detalhes_partida_flashscore(identificador):
         )
         return {}
 
-    def valores_info(rotulo):
+    def _valores_info_legados(rotulo):
         bloco = re.search(
             r'<span\b[^>]*data-testid=["\']wcl-overline-02["\'][^>]*>\s*'
             + re.escape(rotulo)
@@ -428,6 +583,11 @@ def obter_detalhes_partida_flashscore(identificador):
         texto = re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", " ", conteudo))).strip()
         return [texto] if texto else []
 
+    informacoes = _extrair_info_flashscore(html_partida)
+
+    def valores_info(rotulo):
+        return informacoes.get(_chave_rotulo_info(rotulo), []) or _valores_info_legados(rotulo)
+
     valores_estadio = valores_info("Venue:") or valores_info("Stadium:")
     estadio = cidade = pais = ""
     if valores_estadio:
@@ -435,6 +595,8 @@ def obter_detalhes_partida_flashscore(identificador):
             valores_estadio[0]
         )
         estadio, cidade, pais = estadio_partida, cidade_partida, pais_partida
+    cidade = cidade or " ".join(valores_info("City:"))
+    pais = pais or " ".join(valores_info("Country:"))
 
     # O perfil do mandante complementa somente os dados que a partida não informou.
     perfil_mandante = {}
@@ -528,10 +690,12 @@ def _obter_estadio_cidade_mandante(html_partida):
         texto = html_lib.unescape(re.sub(r"<[^>]+>", " ", campo.group(1)))
         return re.sub(r"\s+", " ", texto).strip()
 
-    valor_estadio = obter_campo_perfil("Stadium:") or obter_campo_perfil("Venue:")
+    info_perfil = _extrair_info_flashscore(html_time)
+    valor_estadio = " ".join(info_perfil.get("venue", []))
+    valor_estadio = valor_estadio or obter_campo_perfil("Stadium:") or obter_campo_perfil("Venue:")
     estadio, cidade, pais = _separar_local(valor_estadio)
-    cidade = cidade or obter_campo_perfil("City:")
-    pais = pais or obter_campo_perfil("Country:")
+    cidade = cidade or " ".join(info_perfil.get("city", [])) or obter_campo_perfil("City:")
+    pais = pais or " ".join(info_perfil.get("country", [])) or obter_campo_perfil("Country:")
     resultado = {
         "estadio": estadio,
         "cidade": cidade,
@@ -552,14 +716,19 @@ def _separar_local(texto):
         return "", "", ""
 
     local = re.match(r"^(.*?)\s*\(([^()]*)\)\s*$", texto)
-    if not local:
-        return texto, "", ""
+    if local:
+        nome_estadio = local.group(1).strip()
+        partes_local = [parte.strip() for parte in local.group(2).split(",") if parte.strip()]
+        cidade = partes_local[0] if partes_local else ""
+        pais = ", ".join(partes_local[1:]) if len(partes_local) > 1 else ""
+        return nome_estadio, cidade, pais
 
-    nome_estadio = local.group(1).strip()
-    partes_local = [parte.strip() for parte in local.group(2).split(",") if parte.strip()]
-    cidade = partes_local[0] if partes_local else ""
-    pais = ", ".join(partes_local[1:]) if len(partes_local) > 1 else ""
-    return nome_estadio, cidade, pais
+    partes_local = [parte.strip() for parte in texto.split(",") if parte.strip()]
+    if len(partes_local) >= 3:
+        return ", ".join(partes_local[:-2]), partes_local[-2], partes_local[-1]
+    if len(partes_local) == 2:
+        return partes_local[0], partes_local[1], ""
+    return texto, "", ""
 
 
 # Prefere o status mais recente quando o mesmo evento aparece em mais de um feed.
