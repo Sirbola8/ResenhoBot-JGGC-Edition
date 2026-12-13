@@ -19,23 +19,23 @@ from functions.team_utils import time_corresponde
 
 # COMPETIÇÕES E FEEDS: URLs de origem e padrão que localiza os dados embutidos nas páginas.
 FLASHSCORE_COMPETITIONS = (
-    ("https://www.flashscore.com/football/brazil/serie-a/#/hdLUdQGi/standings/overall/", "brasileirao serie a"),
+    ("https://www.flashscore.com/football/brazil/serie-a/", "brasileirao serie a"),
     ("https://www.flashscore.com/football/portugal/liga-portugal/", "portugal"),
-    ("https://www.flashscore.com/football/italy/serie-a/#/CfujcOgK/standings/overall/", "italia"),
-    ("https://www.flashscore.com/football/england/premier-league/#/CfoA8Dmm/standings/overall/", "inglaterra"),
-    ("https://www.flashscore.com/football/france/ligue-1/#/CQF28KxR/standings/overall/", "franca"),
-    ("https://www.flashscore.com/football/germany/bundesliga/#/jg0MwVuC/standings/overall/", "alemanha"),
-    ("https://www.flashscore.com/football/spain/laliga/#/dWdJXP6U/standings/overall/", "espanha"),
-    ("https://www.flashscore.com/football/europe/champions-league/#/vT1iNRGq/standings/overall/", "champions league"),
-    ("https://www.flashscore.com/football/europe/europa-league/#/OjQOTQKa/standings/overall/", "europa league"),
-    ("https://www.flashscore.com/football/europe/conference-league/#/8WHkz50k/standings/overall/", "conference league"),
-    ("https://www.flashscore.com/football/south-america/copa-libertadores/#/SlYIvtWi/draw/", "libertadores"),
-    ("https://www.flashscore.com/football/south-america/copa-sudamericana/#/6m37slS7/draw/", "sulamericana"),
+    ("https://www.flashscore.com/football/italy/serie-a/", "italia"),
+    ("https://www.flashscore.com/football/england/premier-league/", "inglaterra"),
+    ("https://www.flashscore.com/football/france/ligue-1/", "franca"),
+    ("https://www.flashscore.com/football/germany/bundesliga/", "alemanha"),
+    ("https://www.flashscore.com/football/spain/laliga/", "espanha"),
+    ("https://www.flashscore.com/football/europe/champions-league/", "champions league"),
+    ("https://www.flashscore.com/football/europe/europa-league/", "europa league"),
+    ("https://www.flashscore.com/football/europe/conference-league/", "conference league"),
+    ("https://www.flashscore.com/football/south-america/", "libertadores"),
+    ("https://www.flashscore.com/football/south-america/", "sulamericana"),
 )
 FLASHSCORE_GROUP_STANDINGS = {
-    "libertadores": "https://www.flashscore.com.br/futebol/america-do-sul/copa-libertadores/classificacao/dQHOGxvo/classificacoes/geral/",
-    "sulamericana": "https://www.flashscore.com.br/futebol/america-do-sul/copa-sul-americana/classificacao/2e6joWSr/classificacoes/geral/",
-    "copa do mundo": "https://www.flashscore.com.br/futebol/mundo/campeonato-do-mundo/classificacao/SbLsX4y7/",
+    "libertadores": "https://www.flashscore.com.br/futebol/america-do-sul/copa-libertadores/classificacao/",
+    "sulamericana": "https://www.flashscore.com.br/futebol/america-do-sul/copa-sul-americana/classificacao/",
+    "copa do mundo": "https://www.flashscore.com.br/futebol/mundo/campeonato-do-mundo/classificacao/",
 }
 FLASHSCORE_GROUP_FEED_IDS = {
     "libertadores": "dQHOGxvo",

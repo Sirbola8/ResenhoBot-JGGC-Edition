@@ -1233,24 +1233,24 @@ async def processar_comando_time(ctx, time):
 # FUNÇÕES AUXILIARES: preparam os dados e as mensagens usados pelos comandos do bot.
 # Links oficiais do Flashscore por competição; as mensagens usam este mapa para abrir a página da liga.
 FLASHSCORE_LEAGUE_URLS = {
-    'brasileirao serie a': 'https://www.flashscore.com/football/brazil/serie-a/#/hdLUdQGi/standings/overall/',
-    'italia': 'https://www.flashscore.com/football/italy/serie-a/#/CfujcOgK/standings/overall/',
-    'inglaterra': 'https://www.flashscore.com/football/england/premier-league/#/CfoA8Dmm/standings/overall/',
-    'franca': 'https://www.flashscore.com/football/france/ligue-1/#/CQF28KxR/standings/overall/',
-    'alemanha': 'https://www.flashscore.com/football/germany/bundesliga/#/jg0MwVuC/standings/overall/',
-    'espanha': 'https://www.flashscore.com/football/spain/laliga/#/dWdJXP6U/standings/overall/',
+    'brasileirao serie a': 'https://www.flashscore.com/football/brazil/serie-a/',
+    'italia': 'https://www.flashscore.com/football/italy/serie-a/',
+    'inglaterra': 'https://www.flashscore.com/football/england/premier-league/',
+    'franca': 'https://www.flashscore.com/football/france/ligue-1/',
+    'alemanha': 'https://www.flashscore.com/football/germany/bundesliga/',
+    'espanha': 'https://www.flashscore.com/football/spain/laliga/',
     'portugal': 'https://www.flashscore.com/football/portugal/liga-portugal/',
-    'champions league': 'https://www.flashscore.com/football/europe/champions-league/#/vT1iNRGq/standings/overall/',
-    'europa league': 'https://www.flashscore.com/football/europe/europa-league/#/OjQOTQKa/standings/overall/',
-    'conference league': 'https://www.flashscore.com/football/europe/conference-league/#/8WHkz50k/standings/overall/',
-    'copa libertadores': 'https://www.flashscore.com/football/south-america/copa-libertadores/#/SlYIvtWi/draw/',
-    'libertadores': 'https://www.flashscore.com/football/south-america/copa-libertadores/#/SlYIvtWi/draw/',
-    'sulamericana': 'https://www.flashscore.com/football/south-america/copa-sudamericana/#/6m37slS7/draw/',
+    'champions league': 'https://www.flashscore.com/football/europe/champions-league/',
+    'europa league': 'https://www.flashscore.com/football/europe/europa-league/',
+    'conference league': 'https://www.flashscore.com/football/europe/conference-league/',
+    'copa libertadores': 'https://www.flashscore.com/football/south-america/copa-libertadores/',
+    'libertadores': 'https://www.flashscore.com/football/south-america/copa-libertadores/',
+    'sulamericana': 'https://www.flashscore.com/football/south-america/copa-sudamericana/',
 }
 GROUP_STAGE_URLS = {
-    'libertadores': 'https://www.flashscore.com.br/futebol/america-do-sul/copa-libertadores/classificacao/dQHOGxvo/classificacoes/geral/',
-    'sulamericana': 'https://www.flashscore.com.br/futebol/america-do-sul/copa-sul-americana/classificacao/2e6joWSr/classificacoes/geral/',
-    'copa do mundo': 'https://www.flashscore.com.br/futebol/mundo/campeonato-do-mundo/classificacao/SbLsX4y7/',
+    'libertadores': 'https://www.flashscore.com.br/futebol/america-do-sul/copa-libertadores/classificacao/',
+    'sulamericana': 'https://www.flashscore.com.br/futebol/america-do-sul/copa-sul-americana/classificacao/',
+    'copa do mundo': 'https://www.flashscore.com.br/futebol/mundo/campeonato-do-mundo/classificacao/',
 }
 GROUP_STAGE_TITLES = {
     'libertadores': 'Copa Libertadores',

@@ -74,6 +74,68 @@ def _situacao_rival(placar: tuple[int, int], rival_is_home: bool) -> str:
 def _chave(jogo: dict) -> str:
     return f"{jogo['mandante'].strip().lower()}_{jogo['visitante'].strip().lower()}"
 
+def _preparar_alerta_resenha(
+    sit_atual: str,
+    sit_prev: str | None,
+    placar_mudou: bool,
+    rival: str,
+    opponent: str,
+    sit_atual_label: str,
+    placar_prev: str | None,
+    placar_str: str,
+) -> tuple[str, str, int, str] | None:
+    """Retorna título, descrição, cor e log do evento de resenha aplicável."""
+    match (sit_atual, sit_prev, placar_mudou):
+        case ("losing" | "drawing", "winning", _):
+            match sit_atual:
+                case "losing":
+                    descricao = f"😂 **{rival}** está **PERDENDO** para **{opponent}**!"
+                case "drawing":
+                    descricao = f"😬 **{rival}** **EMPATOU** com **{opponent}**!"
+            return (
+                "🚨 POSSÍVEL RESENHA! 🚨",
+                descricao,
+                0xFF4444,
+                f"🚨 RESENHA enviada! {rival} {sit_atual_label} | {placar_str}",
+            )
+
+        case ("losing" | "drawing", None, _):
+            match sit_atual:
+                case "losing":
+                    descricao = f"😂 **{rival}** já está **PERDENDO** para **{opponent}**!"
+                case "drawing":
+                    descricao = f"😬 **{rival}** começa **EMPATANDO** com **{opponent}**."
+            return (
+                "🚨 POSSÍVEL RESENHA! 🚨",
+                descricao,
+                0xFF4444,
+                f"🚨 RESENHA (início detectado) | {rival} {sit_atual_label} | {placar_str}",
+            )
+
+        case ("winning", "losing" | "drawing", _):
+            return (
+                "✅ RESENHA CANCELADA",
+                f"😒 **{rival}** virou o jogo contra **{opponent}**. Acabou a festa.",
+                0x44BB44,
+                f"✅ RESENHA CANCELADA | {rival} virou | {placar_str}",
+            )
+
+        case ("losing" | "drawing", "losing" | "drawing", True):
+            match sit_atual:
+                case "losing":
+                    descricao = f"😂 **{rival}** continua **PERDENDO** — tomou mais um!"
+                case "drawing":
+                    descricao = f"😬 **{rival}** segue **EMPATADO** com **{opponent}**."
+            return (
+                "🚨 RESENHA CONTINUA! 🚨",
+                descricao,
+                0xFF8800,
+                f"🔥 RESENHA CONTINUA | {rival} | {placar_prev} → {placar_str}",
+            )
+
+        case _:
+            return None
+
 # CICLO DE MONITORAMENTO: processa jogos ao vivo, atualiza caches e avalia os próximos confrontos.
 async def verificar_resenha(bot: discord.ext.commands.Bot, alert_channel_id: int, rival_teams: list[str], european_teams: list[str], proximo_jogo_europeu_func=None, proximo_jogo_brasileiro_func=None, state_key=None) -> None:
     """
@@ -210,19 +272,25 @@ async def verificar_resenha(bot: discord.ext.commands.Bot, alert_channel_id: int
             estado_anterior[chave] = {"sit": sit_atual, "placar": placar_str}
             continue
 
-        # ── ALERTA: rival começou a perder ou empatou saindo de vitória ──
-        if sit_atual in ("losing", "drawing") and sit_prev == "winning":
+        # Seleciona o alerta a partir da situação atual e da anterior.
+        alerta = _preparar_alerta_resenha(
+            sit_atual=sit_atual,
+            sit_prev=sit_prev,
+            placar_mudou=placar_mudou,
+            rival=rival,
+            opponent=opponent,
+            sit_atual_label=sit_atual_label,
+            placar_prev=placar_prev,
+            placar_str=placar_str,
+        )
+        if alerta is not None:
+            titulo, descricao, cor, mensagem_log = alerta
             detalhes = await obter_detalhes_dos_jogos([jogo])
             local_arbitragem = formatar_local_arbitragem(
                 detalhes.get(str(jogo.get("id")), {})
             )
-            if sit_atual == "losing":
-                descricao = f"😂 **{rival}** está **PERDENDO** para **{opponent}**!"
-            else:
-                descricao = f"😬 **{rival}** **EMPATOU** com **{opponent}**!"
-
             embed = discord.Embed(
-                title="🚨 POSSÍVEL RESENHA! 🚨",
+                title=titulo,
                 description=(
                     f"@everyone\n\n"
                     f"{descricao}\n\n"
@@ -230,87 +298,11 @@ async def verificar_resenha(bot: discord.ext.commands.Bot, alert_channel_id: int
                     f"📍 {status}\n"
                     f"{local_arbitragem}"
                 ),
-                color=0xFF4444,
+                color=cor,
             )
             embed.set_footer(text="Brasileirão • ao vivo")
             await channel.send(content="@everyone", embed=embed)
-            _log("ALERTA", f"🚨 RESENHA enviada! {rival} {sit_atual_label} | {placar_str}")
-            alertas += 1
-
-        # ── ALERTA: rival entrou ao vivo já perdendo/empatando ──────────
-        elif sit_atual in ("losing", "drawing") and sit_prev is None:
-            detalhes = await obter_detalhes_dos_jogos([jogo])
-            local_arbitragem = formatar_local_arbitragem(
-                detalhes.get(str(jogo.get("id")), {})
-            )
-            if sit_atual == "losing":
-                descricao = f"😂 **{rival}** já está **PERDENDO** para **{opponent}**!"
-            else:
-                descricao = f"😬 **{rival}** começa **EMPATANDO** com **{opponent}**."
-
-            embed = discord.Embed(
-                title="🚨 POSSÍVEL RESENHA! 🚨",
-                description=(
-                    f"@everyone\n\n"
-                    f"{descricao}\n\n"
-                    f"⚔️ **{mandante} {placar_str} {visitante}**\n"
-                    f"📍 {status}\n"
-                    f"{local_arbitragem}"
-                ),
-                color=0xFF4444,
-            )
-            embed.set_footer(text="Brasileirão • ao vivo")
-            await channel.send(content="@everyone", embed=embed)
-            _log("ALERTA", f"🚨 RESENHA (início detectado) | {rival} {sit_atual_label} | {placar_str}")
-            alertas += 1
-
-        # ── ALERTA: rival virou o jogo ───────────────────────────────────
-        elif sit_atual == "winning" and sit_prev in ("losing", "drawing"):
-            detalhes = await obter_detalhes_dos_jogos([jogo])
-            local_arbitragem = formatar_local_arbitragem(
-                detalhes.get(str(jogo.get("id")), {})
-            )
-            embed = discord.Embed(
-                title="✅ RESENHA CANCELADA",
-                description=(
-                    f"@everyone\n\n"
-                    f"😒 **{rival}** virou o jogo contra **{opponent}**. Acabou a festa.\n\n"
-                    f"⚔️ **{mandante} {placar_str} {visitante}**\n"
-                    f"📍 {status}\n"
-                    f"{local_arbitragem}"
-                ),
-                color=0x44BB44,
-            )
-            embed.set_footer(text="Brasileirão • ao vivo")
-            await channel.send(content="@everyone", embed=embed)
-            _log("ALERTA", f"✅ RESENHA CANCELADA | {rival} virou | {placar_str}")
-            alertas += 1
-
-        # ── Placar mudou, rival continua sofrendo ────────────────────────
-        elif sit_atual in ("losing", "drawing") and placar_mudou and sit_prev in ("losing", "drawing"):
-            detalhes = await obter_detalhes_dos_jogos([jogo])
-            local_arbitragem = formatar_local_arbitragem(
-                detalhes.get(str(jogo.get("id")), {})
-            )
-            if sit_atual == "losing":
-                descricao = f"😂 **{rival}** continua **PERDENDO** — tomou mais um!"
-            else:
-                descricao = f"😬 **{rival}** segue **EMPATADO** com **{opponent}**."
-
-            embed = discord.Embed(
-                title="🚨 RESENHA CONTINUA! 🚨",
-                description=(
-                    f"@everyone\n\n"
-                    f"{descricao}\n\n"
-                    f"⚔️ **{mandante} {placar_str} {visitante}**\n"
-                    f"📍 {status}\n"
-                    f"{local_arbitragem}"
-                ),
-                color=0xFF8800,
-            )
-            embed.set_footer(text="Brasileirão • ao vivo")
-            await channel.send(content="@everyone", embed=embed)
-            _log("ALERTA", f"🔥 RESENHA CONTINUA | {rival} | {placar_prev} → {placar_str}")
+            _log("ALERTA", mensagem_log)
             alertas += 1
 
         # Atualiza estado
